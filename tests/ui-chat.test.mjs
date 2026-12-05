@@ -690,3 +690,12 @@ test("iPhone: with the keyboard up, the message box sits right above it", async 
   });
   assert.ok(left[0] - left[1] - left[2] < 2, `the last message stays in view: ${left}`);
 });
+
+test("iPhone: the chat neither zooms on a tap in the message box nor on a pinch", async t => {
+  const page = await openApp(t, { device: phone });
+  await openChat(page);
+  // iOS zooms in on a focused box whose text is smaller than 16px.
+  const size = await page.locator("#chat textarea").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  assert.ok(size >= 16, `message box text is ${size}px`);
+  assert.equal(await page.locator("#detail").evaluate(el => getComputedStyle(el).touchAction), "pan-x pan-y");
+});

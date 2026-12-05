@@ -91,3 +91,7 @@
 #chat .chat-busy::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: AccentColor; animation: chat-busy 1.2s ease-in-out infinite }
 @keyframes chat-busy { 50% { opacity: .25; transform: scale(.7) } }
 @media (prefers-reduced-motion: reduce) { #chat .chat-busy::before { animation: none } }
+/* iOS zooms in on a focused box with text under 16px, and a zoomed page loses
+   the keyboard fit above. A pinch in the chat scrolls instead of zooming. */
+.ios #chat .chat-compose { font-size: 16px }
+.ios #detail:has(#chat:not([hidden])) { touch-action: pan-x pan-y }
