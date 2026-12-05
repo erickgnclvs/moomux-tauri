@@ -24,7 +24,22 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   // The composer, and above it the menu Claude waits on, if any.
   const foot = document.createElement("div");
   foot.className = "chat-foot";
-  el.replaceChildren(status, list, running, foot);
+  // Messages scroll in their own area; the composer stays below it.
+  const scroll = document.createElement("div");
+  scroll.className = "chat-scroll";
+  scroll.append(status, list, running);
+  el.replaceChildren(scroll, foot);
+  // Keep the last message in view while the area shrinks: the keyboard, a menu, a longer message.
+  // A scroll seen after the area shrank, before the observer, says nothing about the reader.
+  let pinned = true, height = 0;
+  scroll.addEventListener("scroll", () => {
+    if (scroll.clientHeight === height) pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
+  });
+  const fit = new ResizeObserver(() => {
+    height = scroll.clientHeight;
+    if (pinned) scroll.scrollTop = scroll.scrollHeight;
+  });
+  fit.observe(scroll);
   const calls = new Map();
   const inputs = new Map();
   const shells = new Map();
@@ -345,7 +360,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   }
 
   function apply(frame) {
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
     status.textContent = "";
     if (frame.reset) {
       list.replaceChildren();
@@ -359,7 +374,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     }
     for (const item of frame.items || []) render(item);
     showRunning();
-    if (frame.reset || atBottom) el.scrollTop = el.scrollHeight;
+    if (frame.reset || atBottom) scroll.scrollTop = scroll.scrollHeight;
   }
 
   const menu = node("div", "chat-menu");
@@ -529,6 +544,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
       clearTimeout(retry);
       clearTimeout(polling);
       clearTimeout(ticking);
+      fit.disconnect();
       invoke("conversation_stop").catch(() => {});
     },
   };

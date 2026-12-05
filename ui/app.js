@@ -1253,7 +1253,7 @@ function updateViewToggle() {
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
   toggle.querySelector(".header-label").textContent = label;
-  toggle.querySelector("path").setAttribute("d", chat ? "M4 6l6 6-6 6m8 0h8" : "M4 5h16v11H9l-5 4z");
+  toggle.querySelector("path").setAttribute("d", chat ? "M4 6l6 6-6 6m8 0h8" : "M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z");
 }
 $("view-toggle").onclick = () => showChat(!chat);
 

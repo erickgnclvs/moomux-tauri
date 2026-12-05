@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gotoStoredApp, launchBrowser } from "./ui-browser.mjs";
+import { appUrl, gotoStoredApp, launchBrowser } from "./ui-browser.mjs";
+import { installDemoBrowser } from "./ui-demo-browser.mjs";
+import { openPhoneRowDetails } from "./ui-phone-row-details.mjs";
 
 const mac = { userAgent: "Macintosh", viewport: { width: 1060, height: 800 } };
 const phone = { userAgent: "iPhone", viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true };
@@ -624,4 +626,67 @@ test("an attached file's path goes into the message", async t => {
   await page.waitForFunction(() => document.querySelector("#chat textarea").value.includes("/tmp/moomux-uploads/notes.txt"));
   assert.equal(await box.inputValue(), "read /tmp/moomux-uploads/notes.txt ");
   assert.equal((await sent(page, "SaveFile"))[0].args.name, "notes.txt");
+});
+
+test("iPhone: +/−, More and Chat make one pill over the terminal", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage(phone);
+  await installDemoBrowser(page);
+  await page.goto(appUrl);
+  await openPhoneRowDetails(page, "Compare terminal renderers");
+  await button(page, "Attach terminal").tap();
+  await page.locator(".xterm-rows span").first().waitFor();
+  const look = id => page.locator(`#${id}`).evaluate(el => {
+    const s = getComputedStyle(el), box = el.getBoundingClientRect();
+    return { radius: s.borderRadius, left: s.borderLeftWidth, right: s.borderRightWidth, x: box.left, end: box.right };
+  });
+  const [changes, more, chat] = [await look("pane-changes"), await look("manage"), await look("view-toggle")];
+  assert.deepEqual([changes.radius, changes.right], ["24px 0px 0px 24px", "0px"]);
+  assert.deepEqual([more.radius, more.left, more.right], ["0px", "0px", "0px"]);
+  assert.deepEqual([chat.radius, chat.left], ["0px 24px 24px 0px", "0px"]);
+  assert.deepEqual([more.x, chat.x], [changes.end, more.end], "the segments touch");
+});
+
+const many = n => Array.from({ length: n }, (_, i) => item(`a:${i}`, "text", { text: `message ${i}` }));
+const box = (page, selector) => page.locator(selector).evaluate(el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; });
+
+test("iPhone: the message box sits at the bottom and never scrolls with the messages", async t => {
+  const page = await openApp(t, { device: phone });
+  await openChat(page);
+  await push(page, { reset: true, more: false, items: many(1) });
+  await page.locator("#chat").getByText("message 0").waitFor();
+  const chat = await box(page, "#chat"), foot = await box(page, "#chat .chat-foot");
+  assert.ok(Math.abs(foot.bottom - chat.bottom) < 1, `glued to the bottom with one message: ${foot.bottom} vs ${chat.bottom}`);
+  await push(page, { reset: true, more: false, items: many(60) });
+  await page.locator("#chat").getByText("message 59").waitFor();
+  // Messages scroll in their own area, above the box: none can show behind or below it.
+  assert.equal(await page.locator("#chat .chat-foot").evaluate(foot => {
+    for (let el = foot.parentElement; el; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el.id || el.className;
+    return null;
+  }), null);
+  await page.locator("#chat .chat-list").evaluate(list => list.parentElement.scrollTop = 0);
+  assert.deepEqual(await box(page, "#chat .chat-foot"), foot);
+});
+
+test("iPhone: with the keyboard up, the message box sits right above it", async t => {
+  const page = await openApp(t, { device: phone });
+  await openChat(page);
+  await push(page, { reset: true, more: false, items: many(60) });
+  await page.locator("#chat").getByText("message 59").waitFor();
+  // iOS pans the page to show the focused box; app.js reports the visible area.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.classList.add("docked-keyboard");
+    root.style.setProperty("--viewport-top", "300px");
+    root.style.setProperty("--viewport-height", "474px");
+  });
+  await page.waitForTimeout(100);
+  const foot = await box(page, "#chat .chat-foot");
+  assert.ok(foot.top >= 300 && Math.abs(foot.bottom - 774) < 1, `inside the visible area, on its bottom edge: ${JSON.stringify(foot)}`);
+  const left = await page.locator("#chat .chat-list").evaluate(list => {
+    const s = list.parentElement;
+    return [s.scrollHeight, s.scrollTop, s.clientHeight];
+  });
+  assert.ok(left[0] - left[1] - left[2] < 2, `the last message stays in view: ${left}`);
 });
