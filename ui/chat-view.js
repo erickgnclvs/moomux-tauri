@@ -31,14 +31,6 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   el.onscroll = () => { atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
   const follow = new ResizeObserver(() => { if (atEnd) el.scrollTop = el.scrollHeight; });
   follow.observe(foot);
-  // Every link in the chat (Markdown in messages and plans, and the links calls
-  // made) opens in the system browser, never in the app's webview.
-  el.onclick = event => {
-    const a = event.target.closest?.("a[href]");
-    if (!a) return;
-    event.preventDefault();
-    Promise.resolve(openUrl?.(a.href)).catch(() => {});
-  };
   // The Mac's right-click menu offers Open Link, which would load the page in the app.
   el.oncontextmenu = event => { if (event.target.closest?.("a[href]")) event.preventDefault(); };
   const calls = new Map();
@@ -450,6 +442,24 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     interrupt();
   };
   document.addEventListener("keydown", onKey);
+  // A click in the chat puts the cursor in the message box, so typing needs
+  // no aim. Links, controls and the menu keep their click, and a drag that
+  // selected text keeps it. On a touch screen focus raises the keyboard over
+  // the chat, so only a tap on empty space does.
+  // Every link in the chat (Markdown in messages and plans, and the links calls
+  // made) opens in the system browser, never in the app's webview.
+  el.onclick = event => {
+    const t = event.target;
+    const a = t.closest("a[href]");
+    if (a) {
+      event.preventDefault();
+      Promise.resolve(openUrl?.(a.href)).catch(() => {});
+      return;
+    }
+    if (t.closest("a, button, input, textarea, select, summary, img, [tabindex], .chat-menu") || !getSelection().isCollapsed) return;
+    if (matchMedia("(pointer: coarse)").matches && ![el, list, foot, form].includes(t)) return;
+    box.focus({ preventScroll: true });
+  };
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
   box.oninput = () => { grow(); syncThumbs(); };
   // Enter sends, Shift+Enter is a new line. A phone has no Shift: there
@@ -592,6 +602,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
       live = false;
       follow.disconnect();
       document.removeEventListener("keydown", onKey);
+      el.onclick = null;
       clearTimeout(retry);
       clearTimeout(polling);
       clearTimeout(ticking);
