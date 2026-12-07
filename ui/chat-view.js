@@ -6,6 +6,9 @@ import { copyText } from "./clipboard.js";
 import "./chat-view.css";
 
 const OLD_CORE = 'unknown method "Conversation"';
+// An unsent message stays with its session, across switches and restarts.
+// ponytail: dropped when the session is deleted here; one deleted elsewhere leaves its draft behind.
+export const draftKey = (host, id) => `chatDraft|${host}|${id}`;
 
 // Renders the core's chat items. Everything but assistant text is set as
 // text: tool output and notes are untrusted.
@@ -483,7 +486,11 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     box.focus({ preventScroll: true });
   };
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
-  box.oninput = () => { grow(); syncThumbs(); };
+  const draft = draftKey(host, id);
+  const keep = () => box.value ? localStorage.setItem(draft, box.value) : localStorage.removeItem(draft);
+  box.value = localStorage.getItem(draft) || "";
+  grow();
+  box.oninput = () => { grow(); syncThumbs(); keep(); };
   // Enter sends, Shift+Enter is a new line. A phone has no Shift: there
   // Enter is a new line and Send sends.
   box.onkeydown = event => {
@@ -503,6 +510,8 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
       sentAt = Date.now();
       if (current !== "working") since = sentAt;
       if (live && box.value === prompt) { box.value = ""; grow(); syncThumbs(); }
+      // Sent, so the draft goes, unless typed on since (here or in this session's chat opened again).
+      if (localStorage.getItem(draft) === prompt) localStorage.removeItem(draft);
     } catch (e) {
       if (live) error.textContent = String(e);
     } finally {
@@ -528,6 +537,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
         box.value = box.value.slice(0, at) + text + box.value.slice(at);
         grow();
         if (thumb) thumb.dataset.path = text.trim();
+        keep();
       }).catch(e => { if (live) error.textContent = String(e); });
       if (thumb && !thumb.dataset.path) dropThumb(thumb);
     }
