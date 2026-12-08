@@ -12,7 +12,7 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(() => browser?.close());
 
-async function openApp(t, { device = mac, oldCore = false, state = "working", chatOn = false } = {}) {
+async function openApp(t, { device = mac, oldCore = false, state = "working", chatOn = false, csp = false } = {}) {
   const page = await browser.newPage(device);
   t.after(() => page.close());
   await page.addInitScript(([desktop, oldCore, state, chatOn]) => {
@@ -53,7 +53,7 @@ async function openApp(t, { device = mac, oldCore = false, state = "working", ch
       }
     } } };
   }, [!device.isMobile, oldCore, state, chatOn]);
-  await gotoStoredApp(page);
+  await gotoStoredApp(page, { csp });
   return page;
 }
 
@@ -556,24 +556,26 @@ test("the composer sends a message, and Shift+Enter starts a new line", async t 
   await page.waitForFunction(() => document.querySelector("#chat textarea").value === "");
 });
 
+// Leave for another session, or the list on a phone, and come back.
+async function leaveChatAndComeBack(page, device) {
+  await page.evaluate(() => { window.chat = null; });
+  if (device === mac) {
+    await page.evaluate(() => window.publish("working", [{ id: "7", project: "Test", name: "Lens", worktree_path: "/w" },
+      { id: "8", project: "Test", name: "Other", worktree_path: "/o" }]));
+    await page.getByRole("button", { name: /^Other/ }).click();
+    await page.locator("#chat").waitFor({ state: "hidden" });
+  } else await press(page, page.locator("#back"));
+  await press(page, page.getByRole("button", { name: "Lens: working" }));
+  await page.waitForFunction(() => window.chat);
+}
+
 for (const [platform, device] of [["Mac", mac], ...phones]) {
   test(`${platform}: an unsent message stays with its session until it is sent`, async t => {
     const page = await openApp(t, { device });
     await openChat(page);
     const box = page.getByRole("textbox", { name: "Message" });
     const draft = () => page.evaluate(() => document.querySelector("#chat textarea")?.value);
-    // Leave for another session, or the list on a phone, and come back.
-    const comeBack = async () => {
-      await page.evaluate(() => { window.chat = null; });
-      if (device === mac) {
-        await page.evaluate(() => window.publish("working", [{ id: "7", project: "Test", name: "Lens", worktree_path: "/w" },
-          { id: "8", project: "Test", name: "Other", worktree_path: "/o" }]));
-        await page.getByRole("button", { name: /^Other/ }).click();
-        await page.locator("#chat").waitFor({ state: "hidden" });
-      } else await press(page, page.locator("#back"));
-      await press(page, page.getByRole("button", { name: "Lens: working" }));
-      await page.waitForFunction(() => window.chat);
-    };
+    const comeBack = () => leaveChatAndComeBack(page, device);
     await box.fill("half a thought");
     await comeBack();
     assert.equal(await draft(), "half a thought");
@@ -801,7 +803,8 @@ test("an attached file's path goes into the message", async t => {
 
 for (const [platform, device] of [["Mac", mac], ...phones]) {
   test(`${platform}: a pasted image goes into the message and shows as a thumbnail until its path is removed`, async t => {
-    const page = await openApp(t, { device });
+    // Under the app's real CSP, which loads images from data: but not blob:.
+    const page = await openApp(t, { device, csp: true });
     await openChat(page);
     await page.evaluate(() => { window.reply = a => a.method === "SaveFile" ? { path: "/tmp/moomux-uploads/image.png" } : {}; });
     const box = page.getByRole("textbox", { name: "Message" });
@@ -816,7 +819,13 @@ for (const [platform, device] of [["Mac", mac], ...phones]) {
     await page.waitForFunction(() => document.querySelector("#chat .chat-thumb[data-path]"));
     assert.equal(await box.inputValue(), "look at /tmp/moomux-uploads/image.png ");
     assert.equal((await sent(page, "SaveFile"))[0].args.name, "image.png");
-    assert.ok(await page.locator("#chat .chat-thumb img").evaluate(img => img.complete && img.naturalWidth === 1), "the thumbnail shows the image");
+    const shown = () => page.waitForFunction(() => document.querySelector("#chat .chat-thumb img")?.naturalWidth === 1, null, { timeout: 5000 });
+    await shown();
+    // The thumbnail comes back with the unsent message.
+    await leaveChatAndComeBack(page, device);
+    assert.equal(await box.inputValue(), "look at /tmp/moomux-uploads/image.png ");
+    await shown();
+    assert.equal(await page.locator("#chat .chat-thumb").count(), 1);
     await box.fill("look at nothing");
     assert.equal(await page.locator("#chat .chat-thumb").count(), 0);
   });

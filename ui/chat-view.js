@@ -9,6 +9,9 @@ const OLD_CORE = 'unknown method "Conversation"';
 // An unsent message stays with its session, across switches and restarts.
 // ponytail: dropped when the session is deleted here; one deleted elsewhere leaves its draft behind.
 export const draftKey = (host, id) => `chatDraft|${host}|${id}`;
+// A pasted image's data: URL by its saved path, so its thumbnail comes back with the draft.
+// ponytail: memory only; after a restart the draft keeps the path but not the thumbnail.
+const thumbData = new Map();
 
 // Renders the core's chat items. Everything but assistant text is set as
 // text: tool output and notes are untrusted.
@@ -447,7 +450,16 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   // path is taken out of the message.
   const thumbs = node("div", "chat-thumbs");
   foot.append(busy, menu, error, thumbs, form);
-  const dropThumb = t => { URL.revokeObjectURL(t.firstChild.src); t.remove(); };
+  const addThumb = (src, alt) => {
+    const thumb = node("span", "chat-thumb");
+    const img = node("img");
+    img.src = src;
+    img.alt = alt;
+    thumb.append(img);
+    thumbs.append(thumb);
+    return thumb;
+  };
+  const dropThumb = t => { thumbData.delete(t.dataset.path); t.remove(); };
   const syncThumbs = () => {
     for (const t of [...thumbs.children]) if (t.dataset.path && !box.value.includes(t.dataset.path)) dropThumb(t);
   };
@@ -498,6 +510,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   const draft = draftKey(host, id);
   const keep = () => box.value ? localStorage.setItem(draft, box.value) : localStorage.removeItem(draft);
   box.value = localStorage.getItem(draft) || "";
+  for (const [path, src] of thumbData) if (box.value.includes(path)) addThumb(src, path.split("/").pop()).dataset.path = path;
   grow();
   box.oninput = () => { grow(); syncThumbs(); keep(); };
   // Enter sends, Shift+Enter is a new line. A phone has no Shift: there
@@ -534,18 +547,19 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     for (const f of files) {
       let thumb;
       if (f.type.startsWith("image/")) {
-        thumb = node("span", "chat-thumb");
-        const img = node("img");
-        img.src = URL.createObjectURL(f);
-        img.alt = f.name;
-        thumb.append(img);
-        thumbs.append(thumb);
+        // A data: URL: the app's CSP loads images from data: but not blob:.
+        const src = await new Promise(done => {
+          const reader = new FileReader();
+          reader.onloadend = () => done(reader.result || "");
+          reader.readAsDataURL(f);
+        });
+        thumb = addThumb(src, f.name);
       }
       await uploadDroppedFile(f, () => live, payload => action("SaveFile", payload), text => {
         const at = box.selectionEnd ?? box.value.length;
         box.value = box.value.slice(0, at) + text + box.value.slice(at);
         grow();
-        if (thumb) thumb.dataset.path = text.trim();
+        if (thumb) thumbData.set(thumb.dataset.path = text.trim(), thumb.firstChild.src);
         keep();
       }).catch(e => { if (live) error.textContent = String(e); });
       if (thumb && !thumb.dataset.path) dropThumb(thumb);
@@ -646,7 +660,6 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
       clearTimeout(retry);
       clearTimeout(polling);
       clearTimeout(ticking);
-      for (const t of [...thumbs.children]) dropThumb(t);
       fit.disconnect();
       invoke("conversation_stop").catch(() => {});
     },
