@@ -466,32 +466,59 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     shown = key;
     menu.hidden = !found?.options.length;
     if (menu.hidden) return;
-    // An option that asks for typed text gets it in the terminal: the chat
-    // types only into the input box, not into a menu's own field.
+    // An option that asks for typed text takes it in a field here. The
+    // arrows move Claude's cursor onto it (in a multi-select a digit only
+    // ticks it), and SendText types the answer there and presses Enter.
     const typed = label => /^\d\. (\[.\] )?(Type something|Tell Claude what to change)/.test(label);
     const pick = k => found.preview ? [k, "Enter"] : [k];
-    const buttons = [...found.options.map(o => [o.label, pick(o.key)]),
-      ...(found.next ? [["Next", ["Tab"]]] : []), ...(found.cancel ? [["Cancel", ["Escape"]]] : [])];
+    const buttons = [...found.options.map(o => [o.label, pick(o.key), o.key]),
+      ...(found.next ? [["Next", [found.next]]] : []), ...(found.cancel ? [["Cancel", ["Escape"]]] : [])];
     const row = node("div", "chat-menu-options");
-    for (const [label, k] of buttons) {
+    // The menu may have changed since it was drawn, answered in the terminal
+    // or followed by another: keys then go only to the menu shown now, after
+    // it is drawn again.
+    const answer = async send => {
+      for (const other of menu.querySelectorAll("button")) other.disabled = true;
+      const reply = await action("Capture", { ids: [id] }).catch(() => null);
+      if (!live) return;
+      const now = readMenu(reply?.screens?.[id]);
+      if (JSON.stringify(now) !== key) return showMenu(now);
+      await send().catch(e => { if (live) error.textContent = String(e); });
+      shown = "";
+      setTimeout(readPane, 300);
+    };
+    for (const [label, k, digit] of buttons) {
       const b = node("button", "", label);
       b.type = "button";
-      b.onclick = async () => {
-        for (const other of row.children) other.disabled = true;
-        // The menu may have changed since it was drawn, answered in the
-        // terminal or followed by another: a key then goes only to the menu
-        // shown now, after it is drawn again.
-        const reply = await action("Capture", { ids: [id] }).catch(() => null);
-        if (!live) return;
-        const now = readMenu(reply?.screens?.[id]);
-        if (JSON.stringify(now) !== key) return showMenu(now);
-        const ok = await action("SendKeys", { id, keys: k }).then(() => true, e => { if (live) error.textContent = String(e); });
-        if (ok && live && typed(label)) return onTerminal();
-        shown = "";
-        setTimeout(readPane, 300);
-      };
+      b.onclick = typed(label) ? () => typeInto(digit) : () => answer(() => action("SendKeys", { id, keys: k }));
       row.append(b);
     }
+    const typeInto = digit => {
+      const form = node("form", "chat-menu-answer");
+      const field = node("input");
+      field.setAttribute("aria-label", "Your answer");
+      // The core types at most 1000 characters into a menu's field.
+      Object.assign(field, { maxLength: 1000, enterKeyHint: "send" });
+      const ok = node("button", "", "Answer");
+      form.append(field, ok);
+      form.onsubmit = event => {
+        event.preventDefault();
+        // A newline would press Enter in the field before the answer ends.
+        const text = field.value.replace(/\s+/g, " ").trim();
+        if (text) answer(async () => {
+          const moves = Number(digit) - found.cursor;
+          if (moves) await action("SendKeys", { id, keys: Array(Math.abs(moves)).fill(moves > 0 ? "Down" : "Up") });
+          await action("SendText", { id, key: digit, text }).catch(e => {
+            // An older core types only in the terminal; its cursor is on the field now.
+            if (!String(e).includes('unknown method "SendText"')) throw e;
+            onTerminal();
+          });
+        });
+      };
+      menu.querySelector(".chat-menu-answer")?.remove();
+      menu.append(form);
+      field.focus();
+    };
     menu.replaceChildren(...(found.text ? [node("pre", "", found.text)] : []), row);
   }
 

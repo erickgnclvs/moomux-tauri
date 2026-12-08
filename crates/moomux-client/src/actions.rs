@@ -259,6 +259,13 @@ pub enum Action {
         id: String,
         keys: Vec<String>,
     },
+    /// A menu option's own text field: the answer typed into the option
+    /// `key` names, then Enter.
+    SendText {
+        id: String,
+        key: String,
+        text: String,
+    },
 }
 
 impl Endpoint {
@@ -359,6 +366,7 @@ mod chat_tests {
         for wire in [
             json!({"method":"SendPrompt","args":{"id":"p:a","prompt":"fix it"}}),
             json!({"method":"SendKeys","args":{"id":"p:a","keys":["2","Tab"]}}),
+            json!({"method":"SendText","args":{"id":"p:a","key":"3","text":"2 days"}}),
             json!({"method":"Capture","args":{"ids":["p:a"]}}),
         ] {
             let action: Action = serde_json::from_value(wire.clone()).unwrap();

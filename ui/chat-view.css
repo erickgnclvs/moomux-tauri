@@ -67,15 +67,15 @@
 #chat .chat-ask-a { margin: 0 0 8px; font-weight: 600 }
 #chat .chat-foot { position: sticky; bottom: -24px; max-width: 760px; margin: 12px auto -24px; padding: 8px 0 24px; background: Canvas }
 #chat .chat-compose { display: flex; gap: 6px; align-items: flex-end }
-#chat :is(.chat-compose, .chat-menu-options) button { font: inherit; line-height: 1.4; padding: 8px 12px; border-radius: 18px; border: 0;
+#chat :is(.chat-compose, .chat-menu-options, .chat-menu-answer) button { font: inherit; line-height: 1.4; padding: 8px 12px; border-radius: 18px; border: 0;
   background: color-mix(in srgb, CanvasText 7%, Canvas); color: CanvasText; cursor: pointer }
 #chat .chat-compose .chat-send { background: AccentColor; color: AccentColorText }
 /* Round, as tall as a one-line message box. */
 #chat .chat-compose :is(.chat-attach, .chat-send) { flex: none; width: calc(1.4em + 18px); height: calc(1.4em + 18px); padding: 0; border-radius: 50%;
   display: grid; place-items: center }
 #chat .chat-compose :is(.chat-attach, .chat-send) svg { width: 55%; height: 55% }
-#chat :is(.chat-compose, .chat-menu-options) button:disabled { opacity: .5; cursor: default }
-#chat .chat-compose textarea { flex: 1; resize: none; font: inherit; line-height: 1.4; padding: 8px 12px; border-radius: 18px;
+#chat :is(.chat-compose, .chat-menu-options, .chat-menu-answer) button:disabled { opacity: .5; cursor: default }
+#chat :is(.chat-compose textarea, .chat-menu-answer input) { flex: 1; min-width: 0; resize: none; font: inherit; line-height: 1.4; padding: 8px 12px; border-radius: 18px;
   border: 1px solid var(--edge); background: Canvas; color: CanvasText; max-height: 160px }
 #chat .chat-compose-error { margin: 0 0 6px; color: #c0392b; font-size: 12px }
 #chat .chat-compose-error:empty { display: none }
@@ -83,6 +83,8 @@
 #chat .chat-menu pre { margin: 0 0 8px; white-space: pre-wrap; font: 12px ui-monospace, monospace }
 #chat .chat-menu-options { display: grid; gap: 6px }
 #chat .chat-menu-options button { text-align: left; border-radius: 8px; background: Canvas; border: 1px solid var(--edge) }
+#chat .chat-menu-answer { display: flex; gap: 6px; margin-top: 6px }
+#chat .chat-menu-answer button { background: AccentColor; color: AccentColorText }
 #chat .chat-busy { margin: 0 0 8px; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px }
 #chat .chat-busy::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: AccentColor; animation: chat-busy 1.2s ease-in-out infinite }
 @keyframes chat-busy { 50% { opacity: .25; transform: scale(.7) } }

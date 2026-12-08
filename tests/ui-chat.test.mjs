@@ -539,14 +539,61 @@ test("a permission prompt shows its command without the dashed frame", async t =
   assert.deepEqual(await menu.getByRole("button").allTextContents(), ["1. Yes", "2. No", "Cancel"]);
 });
 
-test("an option that asks for typed text presses its key and opens the terminal to type in", async t => {
+// The option that takes typed text gets a field in the chat: the arrows move
+// Claude's cursor onto it, as only they focus it in a multi-select, and
+// SendText types the answer there and presses Enter.
+async function typeAnswer(page, option, text) {
+  await press(page, button(page, option));
+  const field = page.getByRole("textbox", { name: "Your answer" });
+  await field.fill(text);
+  await press(page, button(page, "Answer"));
+  await page.waitForFunction(() => (window.actions || []).some(a => a.method === "SendText"));
+}
+
+for (const [platform, device] of [["Mac", mac], ...phones]) {
+  test(`${platform}: an option that asks for typed text takes the answer in the chat`, async t => {
+    const page = await openApp(t, { device });
+    await openChat(page);
+    await page.evaluate(screen => { window.reply = a => a.method === "Capture" ? { screens: { 7: screen } } : {}; }, screenAsk);
+    await page.evaluate(() => window.publish("needs-input"));
+    await typeAnswer(page, "3. Type something.", "Blue,\nplease");
+    assert.deepEqual(await sent(page, "SendKeys"), [{ method: "SendKeys", args: { id: "7", keys: ["Down", "Down"] } }]);
+    assert.deepEqual(await sent(page, "SendText"), [{ method: "SendText", args: { id: "7", key: "3", text: "Blue, please" } }]);
+    assert.ok(await page.locator("#terminal").isHidden(), "the chat stays open");
+  });
+}
+
+// A multi-select after a typed answer: its cursor sits on the Next row, where
+// only Enter moves on.
+const screenPets = "─────────────────\n  Ask  Pets ✔   Color   Submit\n\n  Which pets?\n    1. [✔] Cat\n           Cat\n    2. [ ] Dog\n           Dog\n" +
+  "    3. [ ] Type something else\n  ❯    Next\n\n  ↑/↓ to navigate · Enter to confirm · Esc to cancel\n────── claude-code-transcript-viewer ─\n";
+
+test("a multi-select with its cursor on Next keeps its menu: its typed option moves up to the field, and Next presses Enter", async t => {
   const page = await openApp(t);
   await openChat(page);
-  await page.evaluate(screen => { window.reply = a => a.method === "Capture" ? { screens: { 7: screen } } : {}; }, screenAsk);
+  await page.evaluate(screen => { window.reply = a => a.method === "Capture" ? { screens: { 7: screen } } : {}; }, screenPets);
   await page.evaluate(() => window.publish("needs-input"));
-  await press(page, button(page, "3. Type something."));
+  const menu = page.locator("#chat .chat-menu");
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["1. [✔] Cat", "2. [ ] Dog", "3. [ ] Type something else", "Next", "Cancel"]);
+  await typeAnswer(page, "3. [ ] Type something else", "a fish");
+  assert.deepEqual(await sent(page, "SendKeys"), [{ method: "SendKeys", args: { id: "7", keys: ["Up"] } }]);
+  assert.deepEqual(await sent(page, "SendText"), [{ method: "SendText", args: { id: "7", key: "3", text: "a fish" } }]);
+  await page.waitForFunction(() => !document.querySelector("#chat .chat-menu button:disabled"));
+  await press(page, button(page, "Next"));
+  await page.waitForFunction(() => (window.actions || []).filter(a => a.method === "SendKeys").length === 2);
+  assert.deepEqual((await sent(page, "SendKeys")).map(a => a.args.keys), [["Up"], ["Enter"]]);
+});
+
+test("with a core too old to type an answer, the typed option opens the terminal", async t => {
+  const page = await openApp(t);
+  await openChat(page);
+  await page.evaluate(screen => {
+    window.reply = a => { if (a.method === "SendText") throw 'unknown method "SendText"'; return a.method === "Capture" ? { screens: { 7: screen } } : {}; };
+  }, screenAsk);
+  await page.evaluate(() => window.publish("needs-input"));
+  await typeAnswer(page, "3. Type something.", "Blue");
   await page.locator("#terminal:not([hidden])").waitFor();
-  assert.deepEqual(await sent(page, "SendKeys"), [{ method: "SendKeys", args: { id: "7", keys: ["3"] } }]);
 });
 
 test("a menu that changed on screen since it was drawn shows again instead of taking the key", async t => {
