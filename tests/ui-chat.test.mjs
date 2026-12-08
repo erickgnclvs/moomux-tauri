@@ -12,11 +12,13 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(() => browser?.close());
 
-async function openApp(t, { device = mac, oldCore = false, state = "working", chatOn = false } = {}) {
+async function openApp(t, { device = mac, oldCore = false, state = "working", chatOn = false, macMenu = false } = {}) {
   const page = await browser.newPage(device);
   t.after(() => page.close());
-  await page.addInitScript(([desktop, oldCore, state, chatOn]) => {
+  await page.addInitScript(([desktop, oldCore, state, chatOn, macMenu]) => {
     window.moomuxDesktop = desktop;
+    // The Mac's menu bar: the page publishes which session commands are on.
+    if (macMenu) window.webkit = { messageHandlers: { moomuxSessionMenu: { postMessage(state) { window.menu = state; } } } };
     if (chatOn) localStorage.setItem("chatSessions", JSON.stringify(["fixture.invalid|7"]));
     localStorage.setItem("host", "fixture.invalid");
     localStorage.setItem("WhatsNew.lastSeenVersion", "999.0.0");
@@ -52,7 +54,7 @@ async function openApp(t, { device = mac, oldCore = false, state = "working", ch
         return args.action.method === "Config" ? { cfg: { projects: { Test: {} } } } : {};
       }
     } } };
-  }, [!device.isMobile, oldCore, state, chatOn]);
+  }, [!device.isMobile, oldCore, state, chatOn, macMenu]);
   await gotoStoredApp(page);
   return page;
 }
@@ -170,6 +172,66 @@ for (const [platform, phone] of phones) {
     assert.equal(await page.locator("#manage").evaluate(el => getComputedStyle(el).borderRadius), "0px", "Chat joins the pill");
   });
 }
+
+// The header's visible parts: what each is, where it sits, how it looks and what it says.
+// The view switch's name and glyph are left out: they are what changes.
+const headerLook = async page => (await page.mouse.move(0, 0), page.evaluate(() => {
+  const header = document.querySelector("#detail > header");
+  return [header, ...header.querySelectorAll("*")].filter(el => !el.closest("svg") && el.checkVisibility()).map(el => {
+    const s = getComputedStyle(el), b = el.getBoundingClientRect();
+    const switcher = !!el.closest("#view-toggle");
+    return [el.id || el.className, [b.x, b.y, b.width, b.height].map(Math.round).join(),
+      s.background, s.border, s.borderRadius, s.boxShadow, s.font, s.color,
+      switcher || el.childElementCount ? "" : el.textContent, switcher ? "" : el.getAttribute("aria-label")].join(" | ");
+  });
+}));
+
+for (const [platform, device] of [["Mac", mac], ...phones]) {
+  test(`${platform}: the chat has the terminal's header, apart from the view switch`, async t => {
+    const page = await openApp(t, { device });
+    await press(page, page.getByRole("button", { name: "Lens: working" }));
+    await page.locator("#terminal:not([hidden])").waitFor();
+    const terminal = await headerLook(page);
+    await press(page, button(page, "Chat"));
+    await page.waitForFunction(() => window.chat);
+    assert.deepEqual(await headerLook(page), terminal);
+  });
+}
+
+for (const [platform, phone] of phones) {
+  test(`${platform}: +/− and More work from the chat as from the terminal`, async t => {
+    const page = await openApp(t, { device: phone });
+    await openChat(page);
+    await button(page, "More").tap();
+    const sheet = page.locator("#manage-sheet");
+    assert.ok(await sheet.getByRole("button", { name: "Choose Computer", exact: true }).isVisible());
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+    await button(page, "View Changes").tap();
+    await page.locator("#diff-sheet[open]").waitFor();
+  });
+}
+
+test("Mac: Info shows the session's details beside the chat, and Detach leaves the chat for them", async t => {
+  const page = await openApp(t, { macMenu: true });
+  await openChat(page);
+  // The menu bar's Detach and Info (⇧⌃D, ⌘I) act on the chat as the buttons do.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.waitForFunction(() => window.menu?.actions.detach && window.menu.actions.info);
+  await button(page, "Info").click();
+  await page.locator("#detail.attached-info #placeholder:not([hidden])").waitFor();
+  const [chat, details] = [await page.locator("#chat").boundingBox(), await page.locator("#placeholder").boundingBox()];
+  assert.ok(chat.width > 300 && chat.x + chat.width <= details.x && chat.y === details.y, "the details sit beside the chat");
+  await button(page, "Info").click();
+  await page.locator("#placeholder").waitFor({ state: "hidden" });
+  await button(page, "Detach from tmux").click();
+  await page.locator("#placeholder:not([hidden])").waitFor();
+  assert.equal(await page.locator("#chat").isHidden(), true);
+  assert.ok((await calls(page)).includes("conversation_stop"));
+  // As after a terminal's Detach, clicking the session again keeps its details.
+  await page.getByRole("button", { name: "Lens: working" }).click();
+  assert.equal(await page.locator("#chat").isHidden(), true);
+});
 
 for (const [platform, device] of [["Mac", mac], ...phones]) {
   test(`${platform}: the message box stays at the bottom of a short chat`, async t => {
