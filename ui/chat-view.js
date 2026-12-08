@@ -28,13 +28,22 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   // The composer, and above it the menu Claude waits on, if any.
   const foot = document.createElement("div");
   foot.className = "chat-foot";
-  el.replaceChildren(status, list, running, foot);
-  // The composer sticks to the bottom and grows (busy line, menu, a longer
-  // message): a chat read to its end stays at its end, above the composer.
-  let atEnd = true;
-  el.onscroll = () => { atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
-  const follow = new ResizeObserver(() => { if (atEnd) el.scrollTop = el.scrollHeight; });
-  follow.observe(foot);
+  // Messages scroll in their own area; the composer stays below it.
+  const scroll = document.createElement("div");
+  scroll.className = "chat-scroll";
+  scroll.append(status, list, running);
+  el.replaceChildren(scroll, foot);
+  // Keep the last message in view while the area shrinks: the keyboard, a menu, a longer message.
+  // A scroll seen after the area shrank, before the observer, says nothing about the reader.
+  let pinned = true, height = 0;
+  scroll.addEventListener("scroll", () => {
+    if (scroll.clientHeight === height) pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
+  });
+  const fit = new ResizeObserver(() => {
+    height = scroll.clientHeight;
+    if (pinned) scroll.scrollTop = scroll.scrollHeight;
+  });
+  fit.observe(scroll);
   // The Mac's right-click menu offers Open Link, which would load the page in the app.
   el.oncontextmenu = event => { if (event.target.closest?.("a[href]")) event.preventDefault(); };
   const calls = new Map();
@@ -377,7 +386,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   }
 
   function apply(frame) {
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
     status.textContent = "";
     if (frame.reset) {
       list.replaceChildren();
@@ -391,7 +400,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     }
     for (const item of frame.items || []) render(item);
     showRunning();
-    if (frame.reset || atBottom) el.scrollTop = el.scrollHeight;
+    if (frame.reset || atBottom) scroll.scrollTop = scroll.scrollHeight;
   }
 
   const menu = node("div", "chat-menu");
@@ -482,7 +491,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
       return;
     }
     if (t.closest("a, button, input, textarea, select, summary, img, [tabindex], .chat-menu") || !getSelection().isCollapsed) return;
-    if (matchMedia("(pointer: coarse)").matches && ![el, list, foot, form].includes(t)) return;
+    if (matchMedia("(pointer: coarse)").matches && ![el, scroll, list, foot, form].includes(t)) return;
     box.focus({ preventScroll: true });
   };
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
@@ -632,13 +641,13 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     },
     dispose() {
       live = false;
-      follow.disconnect();
       document.removeEventListener("keydown", onKey);
       el.onclick = null;
       clearTimeout(retry);
       clearTimeout(polling);
       clearTimeout(ticking);
       for (const t of [...thumbs.children]) dropThumb(t);
+      fit.disconnect();
       invoke("conversation_stop").catch(() => {});
     },
   };
