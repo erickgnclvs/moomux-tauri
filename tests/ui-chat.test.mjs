@@ -869,10 +869,12 @@ for (const [platform, phone] of phones) {
   });
 }
 
+const [, iphone] = phones.find(([platform]) => platform === "iPhone");
+
 test("iPhone: +/−, More and Chat make one pill over the terminal", async t => {
   const browser = await launchBrowser();
   t.after(() => browser.close());
-  const page = await browser.newPage(phone);
+  const page = await browser.newPage(iphone);
   await installDemoBrowser(page);
   await page.goto(appUrl);
   await openPhoneRowDetails(page, "Compare terminal renderers");
@@ -893,7 +895,7 @@ const many = n => Array.from({ length: n }, (_, i) => item(`a:${i}`, "text", { t
 const box = (page, selector) => page.locator(selector).evaluate(el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; });
 
 test("iPhone: the message box sits at the bottom and never scrolls with the messages", async t => {
-  const page = await openApp(t, { device: phone });
+  const page = await openApp(t, { device: iphone });
   await openChat(page);
   await push(page, { reset: true, more: false, items: many(1) });
   await page.locator("#chat").getByText("message 0").waitFor();
@@ -911,7 +913,7 @@ test("iPhone: the message box sits at the bottom and never scrolls with the mess
 });
 
 test("iPhone: with the keyboard up, the message box sits right above it", async t => {
-  const page = await openApp(t, { device: phone });
+  const page = await openApp(t, { device: iphone });
   await openChat(page);
   await push(page, { reset: true, more: false, items: many(60) });
   await page.locator("#chat").getByText("message 59").waitFor();
@@ -933,7 +935,7 @@ test("iPhone: with the keyboard up, the message box sits right above it", async 
 });
 
 test("iPhone: the chat neither zooms on a tap in the message box nor on a pinch", async t => {
-  const page = await openApp(t, { device: phone });
+  const page = await openApp(t, { device: iphone });
   await openChat(page);
   // iOS zooms in on a focused box whose text is smaller than 16px.
   const size = await page.locator("#chat textarea").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
