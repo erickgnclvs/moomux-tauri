@@ -2,6 +2,7 @@ import { renderSafeMarkdown, mountMarkdownDiagrams } from "./iphone-markdown.js"
 import { chartFor } from "./chat-chart.js";
 import { readMenu } from "./chat-menu.js";
 import { uploadDroppedFile } from "./mac-terminal-drop.js";
+import { attachmentPayload } from "./prepare-attachment.js";
 import "./chat-view.css";
 
 const OLD_CORE = 'unknown method "Conversation"';
@@ -404,7 +405,10 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
   attach.onclick = () => file.click();
   const send = iconButton("chat-send", "Send", "Send (Enter)", "M12 19V5M5 12l7-7 7 7");
   send.type = "submit";
-  form.append(attach, box, send, file);
+  const mic = iconButton("chat-mic", "Hold to talk", "Hold to talk",
+    "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3");
+  mic.type = "button";
+  form.append(attach, box, mic, send, file);
   // While Claude works a line says so, with the time, so a long turn doesn't
   // look stuck. A sent message counts as work until the session's state
   // catches up, since its snapshot can lag the send.
@@ -462,6 +466,94 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     }
     file.value = "";
   };
+
+  // Hold to talk: the clip goes to the core's Transcribe and the words into
+  // the box at the cursor, to edit and send. No audio reaches Claude.
+  const placeholder = box.placeholder;
+  const say = text => { if (live) error.textContent = text; };
+  let talk = null;
+  const micOff = t => t.stream?.getTracks().forEach(track => track.stop());
+  async function hold() {
+    if (talk || mic.disabled) return;
+    const t = talk = { chunks: [] };
+    error.textContent = "";
+    try {
+      // ponytail: the microphone opens per hold, so it is off between clips; the first word may clip on a slow device.
+      t.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      t.recorder = new MediaRecorder(t.stream);
+    } catch (e) {
+      micOff(t);
+      talk = null;
+      return say(e?.name === "NotAllowedError" ? "Microphone access is off. Allow it for Moomux in Settings, then hold the mic again."
+        : e?.name === "NotFoundError" ? "No microphone found." : `Can't record here: ${e?.message || e}`);
+    }
+    // Let go before the microphone opened: a tap, or a permission prompt in between.
+    if (t.released || !live) { micOff(t); talk = null; return say("Hold the mic to talk, and let go to stop."); }
+    t.recorder.ondataavailable = event => t.chunks.push(event.data);
+    t.recorder.onstop = () => { micOff(t); transcribe(t); };
+    t.recorder.start();
+    t.at = Date.now();
+    mic.classList.add("recording");
+    box.placeholder = "Listening…";
+    // The core stops a clip at 2 minutes.
+    t.limit = setTimeout(letGo, 120000);
+  }
+  function letGo() {
+    const t = talk;
+    if (!t || t.released) return;
+    t.released = true;
+    clearTimeout(t.limit);
+    if (t.at) t.recorder.stop();
+  }
+  async function transcribe(t) {
+    talk = null;
+    mic.classList.remove("recording");
+    box.placeholder = placeholder;
+    if (!live) return;
+    if (Date.now() - t.at < 300) return say("Hold the mic to talk, and let go to stop.");
+    mic.disabled = true;
+    box.placeholder = "Transcribing…";
+    try {
+      const { data } = await attachmentPayload(new File(t.chunks, "Voice clip", { type: t.recorder.mimeType }), false);
+      const reply = await action("Transcribe", { data });
+      if (reply?.code === "voice_setup") {
+        const missing = String(reply.err || "").replace(/^Transcribe: v/, "V");
+        say(`${missing}. There, run brew install whisper-cpp ffmpeg and download the speech model, as Voice input in the moomux README says.`);
+      } else insert(reply?.text || "");
+    } catch (e) {
+      say(String(e).includes('unknown method "Transcribe"') ? "Voice input needs a newer moomux on the computer running your sessions."
+        : String(e).replace(/^Transcribe: /, "The clip didn't transcribe: "));
+    } finally {
+      mic.disabled = false;
+      box.placeholder = placeholder;
+    }
+  }
+  function insert(text) {
+    text = text.trim();
+    if (!live || !text) return;
+    const at = box.selectionEnd ?? box.value.length;
+    const before = box.value.slice(0, at), after = box.value.slice(at);
+    const words = (/\S$/.test(before) ? " " : "") + text + (/^\S/.test(after) ? " " : "");
+    box.value = before + words + after;
+    box.selectionStart = box.selectionEnd = at + words.length;
+    grow();
+  }
+  // Pointer events cover mouse and touch; the capture keeps the release on the
+  // mic when a finger slides off. No default, so focus and the keyboard stay put.
+  mic.onpointerdown = event => {
+    if (event.button) return;
+    event.preventDefault();
+    try { mic.setPointerCapture(event.pointerId); } catch {}
+    hold();
+  };
+  mic.onpointerup = mic.onpointercancel = letGo;
+  mic.oncontextmenu = event => event.preventDefault();
+  mic.onkeydown = event => {
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (!event.repeat) hold();
+  };
+  mic.onkeyup = event => { if (event.key === " " || event.key === "Enter") letGo(); };
 
   // While the session needs input, read the pane and show its menu: one
   // button per option, each pressing that option's key.
@@ -541,6 +633,7 @@ export function mountChat(el, { invoke, Channel, host, id, root, onTerminal, ope
     },
     dispose() {
       live = false;
+      letGo();
       clearTimeout(retry);
       clearTimeout(polling);
       clearTimeout(ticking);

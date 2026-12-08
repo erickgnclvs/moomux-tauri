@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Scanning a pairing QR code is the only alternative to typing a tailnet address. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The chat's hold-to-talk mic. The webview's getUserMedia asks for both, and
+         gets the microphone only when both are granted. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- AndroidTV support. The scanner library must not make a camera required. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

@@ -699,3 +699,119 @@ test("iPhone: the chat neither zooms on a tap in the message box nor on a pinch"
   assert.ok(size >= 16, `message box text is ${size}px`);
   assert.equal(await page.locator("#detail").evaluate(el => getComputedStyle(el).touchAction), "pan-x pan-y");
 });
+
+// Voice input: a fake microphone and recorder stand in for getUserMedia and
+// MediaRecorder; each recording is the bytes "clip".
+const android = { userAgent: "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/146.0.0.0 Mobile Safari/537.36",
+  viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true };
+const fakeMic = (page, refuse) => page.evaluate(refuse => {
+  window.mic = { opened: 0, closed: 0, recording: false };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { async getUserMedia() {
+    if (refuse) throw new DOMException("Permission denied", refuse);
+    window.mic.opened++;
+    return { getTracks: () => [{ stop: () => window.mic.closed++ }] };
+  } } });
+  window.MediaRecorder = class {
+    mimeType = "audio/webm";
+    start() { window.mic.recording = true; }
+    stop() {
+      window.mic.recording = false;
+      this.ondataavailable?.({ data: new Blob(["clip"], { type: this.mimeType }) });
+      this.onstop?.();
+    }
+  };
+}, refuse);
+// Press and hold the mic (a finger on a phone); the returned function lets go.
+async function holdMic(page) {
+  const b = await button(page, "Hold to talk").boundingBox();
+  const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  if (await page.evaluate(() => window.moomuxDesktop)) {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    return () => page.mouse.up();
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+  return () => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+async function talk(page) {
+  const release = await holdMic(page);
+  await page.waitForFunction(() => window.mic.recording);
+  await page.waitForTimeout(400);
+  await release();
+}
+
+for (const [name, device] of [["Mac", mac], ["iPhone", phone], ["Android", android]]) {
+  test(`${name}: holding the mic records, and releasing puts the words at the cursor, unsent`, async t => {
+    const page = await openApp(t, { device });
+    await openChat(page);
+    await fakeMic(page);
+    await page.evaluate(() => { window.reply = a => a.method === "Transcribe" ? new Promise(r => { window.transcribed = r; }) : {}; });
+    const box = page.getByRole("textbox", { name: "Message" });
+    await box.fill("hey  please");
+    await box.evaluate(el => el.setSelectionRange(4, 4));
+    await talk(page);
+    await page.waitForFunction(() => window.transcribed);
+    assert.deepEqual(await sent(page, "Transcribe"), [{ method: "Transcribe", args: { data: Buffer.from("clip").toString("base64") } }]);
+    assert.equal(await page.evaluate(() => window.mic.closed), 1, "the microphone is off once released");
+    assert.equal(await box.getAttribute("placeholder"), "Transcribing…");
+    assert.equal(await button(page, "Hold to talk").isDisabled(), true);
+    await page.evaluate(() => window.transcribed({ text: "check the logs" }));
+    await page.waitForFunction(() => document.querySelector("#chat textarea").value !== "hey  please");
+    assert.equal(await box.inputValue(), "hey check the logs please");
+    assert.equal(await box.getAttribute("placeholder"), "Message Claude");
+    assert.equal(await button(page, "Hold to talk").isDisabled(), false);
+    assert.deepEqual(await sent(page, "SendPrompt"), []);
+  });
+
+  test(`${name}: a refused microphone says how to allow it`, async t => {
+    const page = await openApp(t, { device });
+    await openChat(page);
+    await fakeMic(page, "NotAllowedError");
+    const release = await holdMic(page);
+    await page.locator("#chat .chat-compose-error", { hasText: "Microphone access is off" }).waitFor();
+    await release();
+    assert.deepEqual(await sent(page, "Transcribe"), []);
+  });
+}
+
+test("a computer without whisper shows the setup note, and the mic stays", async t => {
+  const page = await openApp(t);
+  await openChat(page);
+  await fakeMic(page);
+  const note = page.locator("#chat .chat-compose-error");
+  // The Rust client turns a voice_setup refusal into this reply.
+  await page.evaluate(() => { window.reply = a => a.method === "Transcribe"
+    ? { code: "voice_setup", err: "Transcribe: voice input isn't set up on the computer running moomux: whisper-cli is not installed" } : {}; });
+  await talk(page);
+  await note.getByText("whisper-cli is not installed").waitFor();
+  assert.match(await note.textContent(), /brew install whisper-cpp ffmpeg/);
+  assert.equal(await page.getByRole("textbox", { name: "Message" }).inputValue(), "");
+  assert.equal(await button(page, "Hold to talk").isEnabled(), true);
+  // An older core has no Transcribe: it needs updating, so it gets a setup note too.
+  await page.evaluate(() => { window.reply = a => { if (a.method === "Transcribe") throw 'unknown method "Transcribe"'; return {}; }; });
+  await talk(page);
+  await note.getByText(/newer moomux/).waitFor();
+});
+
+test("a clip the core cannot read shows its error and leaves the message alone", async t => {
+  const page = await openApp(t);
+  await openChat(page);
+  await fakeMic(page);
+  await page.evaluate(() => { window.reply = a => { if (a.method === "Transcribe") throw "Transcribe: could not read the recording"; return {}; }; });
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.fill("draft");
+  await talk(page);
+  await page.locator("#chat .chat-compose-error", { hasText: "could not read the recording" }).waitFor();
+  assert.equal(await box.inputValue(), "draft");
+});
+
+test("a tap on the mic records nothing and says to hold it", async t => {
+  const page = await openApp(t);
+  await openChat(page);
+  await fakeMic(page);
+  await press(page, button(page, "Hold to talk"));
+  await page.locator("#chat .chat-compose-error", { hasText: "Hold the mic" }).waitFor();
+  assert.deepEqual(await sent(page, "Transcribe"), []);
+  assert.equal(await page.evaluate(() => window.mic.opened - window.mic.closed), 0, "the microphone is off");
+});

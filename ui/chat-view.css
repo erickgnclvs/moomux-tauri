@@ -75,9 +75,12 @@
   background: color-mix(in srgb, CanvasText 7%, Canvas); color: CanvasText; cursor: pointer }
 #chat .chat-compose .chat-send { background: AccentColor; color: AccentColorText }
 /* Round, as tall as a one-line message box. */
-#chat .chat-compose :is(.chat-attach, .chat-send) { flex: none; width: calc(1.4em + 18px); height: calc(1.4em + 18px); padding: 0; border-radius: 50%;
+#chat .chat-compose :is(.chat-attach, .chat-mic, .chat-send) { flex: none; width: calc(1.4em + 18px); height: calc(1.4em + 18px); padding: 0; border-radius: 50%;
   display: grid; place-items: center }
-#chat .chat-compose :is(.chat-attach, .chat-send) svg { width: 55%; height: 55% }
+#chat .chat-compose :is(.chat-attach, .chat-mic, .chat-send) svg { width: 55%; height: 55% }
+/* Hold to talk: a long press must not scroll, select or open a menu. */
+#chat .chat-compose .chat-mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+#chat .chat-compose .chat-mic.recording { background: #c0392b; color: #fff }
 #chat :is(.chat-compose, .chat-menu-options) button:disabled { opacity: .5; cursor: default }
 #chat .chat-compose textarea { flex: 1; resize: none; font: inherit; line-height: 1.4; padding: 8px 12px; border-radius: 18px;
   border: 1px solid var(--edge); background: Canvas; color: CanvasText; max-height: 160px }
