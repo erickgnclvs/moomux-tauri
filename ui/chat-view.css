@@ -112,6 +112,6 @@
 @keyframes chat-busy { 50% { opacity: .25; transform: scale(.7) } }
 @media (prefers-reduced-motion: reduce) { #chat .chat-busy::before { animation: none } }
 /* iOS zooms in on a focused box with text under 16px, and a zoomed page loses
-   the keyboard fit above. A pinch in the chat scrolls instead of zooming. */
+   the keyboard fit above. The viewport meta in index.html blocks any zoom;
+   16px also keeps the message box readable. */
 .ios #chat .chat-compose { font-size: 16px }
-.ios #detail:has(#chat:not([hidden])) { touch-action: pan-x pan-y }

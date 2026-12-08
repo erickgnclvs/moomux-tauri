@@ -940,5 +940,18 @@ test("iPhone: the chat neither zooms on a tap in the message box nor on a pinch"
   // iOS zooms in on a focused box whose text is smaller than 16px.
   const size = await page.locator("#chat textarea").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
   assert.ok(size >= 16, `message box text is ${size}px`);
-  assert.equal(await page.locator("#detail").evaluate(el => getComputedStyle(el).touchAction), "pan-x pan-y");
 });
+
+// A headless browser can't pinch, so check the viewport limits that WKWebView
+// and Android WebView honor. touch-action alone did not stop a pinch on a device.
+for (const [platform, phone] of phones) {
+  test(`${platform}: the page can't be zoomed by a pinch, a double tap or a focused box`, async t => {
+    const page = await openApp(t, { device: phone });
+    const content = await page.locator("meta[name=viewport]").getAttribute("content");
+    const limits = Object.fromEntries(content.split(",").map(part => part.trim().split("=")));
+    assert.equal(limits["maximum-scale"], "1", content);
+    assert.equal(limits["user-scalable"], "no", content);
+    await openChat(page);
+    assert.equal(await page.evaluate(() => visualViewport.scale), 1);
+  });
+}
